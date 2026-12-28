@@ -1,12 +1,56 @@
-.statement-panel { margin-bottom: 1.25rem; }
+.statement-panel {
+  padding: 0;
+  border-color: #c9e0d5;
+  background: #fafffc;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.statement-panel:not([open]):hover { border-color: #7aaf97; background: #f1faf4; }
+.statement-panel[open] { padding: 0 clamp(1rem, 2.5vw, 1.625rem) 1.25rem; background: var(--paper); }
+.statement-panel[open] > summary { padding-inline: 0; border-bottom: 1px solid var(--line); }
 
 .statement-panel > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  padding: 1rem clamp(1rem, 2.5vw, 1.625rem);
   cursor: pointer;
   list-style: none;
+}
+
+.statement-panel > summary h2 {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.statement-panel > summary h2::before {
+  content: '';
+  box-sizing: border-box;
+  flex: none;
+  width: 1.1rem;
+  height: 1.3rem;
+  margin: .55rem;
+  border: 2px solid currentColor;
+  border-radius: .2rem;
+  color: #216951;
+  background: linear-gradient(currentColor 0 0) center 38% / 65% 1.5px no-repeat,
+    linear-gradient(currentColor 0 0) center 68% / 65% 1.5px no-repeat;
+  outline: .55rem solid #e1f1ea;
+  box-shadow: 0 0 0 .6rem #e1f1ea;
+}
+
+#chatgpt-import > summary h2::before {
+  height: 1rem;
+  width: 1.2rem;
+  color: #485b8f;
+  border-radius: .35rem .35rem .35rem 0;
+  outline-color: #e9edf9;
+  box-shadow: 0 0 0 .6rem #e9edf9;
+  background: linear-gradient(currentColor 0 0) center / 65% 1.5px no-repeat;
 }
 
 .statement-panel > summary::-webkit-details-marker { display: none; }
@@ -14,6 +58,7 @@
 
 .statement-panel > summary::after {
   content: "";
+  flex: none;
   width: .65rem;
   height: .65rem;
   margin-right: .25rem;
@@ -101,6 +146,65 @@
 .statement-turn li p { color: var(--muted); font-size: .875rem; }
 .statement-turn .quiet-button { margin-left: -.5rem; color: var(--green); }
 
+.import-report {
+  width: 100%;
+  max-width: none;
+  padding: clamp(.75rem, 2vw, 1.2rem);
+}
+
+.report-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.5rem;
+  padding: 1rem 1.15rem;
+  border-radius: .75rem;
+  background: #e3f4ea;
+  color: #184936;
+  animation: arrive 200ms ease-out;
+}
+
+.statement-log .report-totals { margin-top: .75rem; }
+.report-totals span { font-size: .875rem; }
+.report-totals strong {
+  display: block;
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.035em;
+  color: #114935;
+}
+
+.report-totals p { flex: 1 1 16rem; margin: 0; max-width: 46ch; font-size: .9375rem; }
+.import-report details { border-bottom: 1px solid var(--line); margin: 0; }
+.import-report details:last-child { border-bottom: 0; }
+.import-report summary { padding-block: .85rem; font-weight: 600; }
+.import-report ul { list-style: none; margin: 0; padding: 0; }
+.import-report li { margin: 0; padding: .65rem 0; border-top: 1px solid var(--line); }
+.import-report li:first-child { border-top: 0; padding-top: 0; }
+.import-report .duplicate-review {
+  border-radius: .75rem;
+  border: 1px solid #e7d5b6;
+  background: #fffbf2;
+  padding-inline: 1rem;
+  margin-top: .75rem;
+}
+
+.duplicate-review summary { color: #825620; }
+.duplicate-review li strong { color: #413523; font-size: 1rem; }
+.duplicate-matches { border-left: 3px solid #ddb16e; padding-left: .65rem; margin-block: .65rem; }
+.duplicate-review .form-actions { gap: .5rem; }
+.duplicate-review .quiet-button {
+  margin: 0;
+  padding: .6rem .8rem;
+  border: 1px solid #b6cec1;
+  background: var(--paper);
+  font-size: .9rem;
+}
+
+.duplicate-review .quiet-button:first-child { color: #fff; background: var(--green); border-color: var(--green); }
+.duplicate-review .quiet-button:hover { box-shadow: 0 2px 8px #11312c25; }
+
 .statement-form {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .875rem 1rem;
@@ -169,6 +273,10 @@
 @media (max-width: 43rem) {
   .statement-form { grid-template-columns: minmax(0, 1fr); }
   .statement-log { padding: .625rem; }
+  .statement-panel > summary h2 { font-size: 1rem; }
+  .statement-log:has(.import-report) { max-height: 60svh; padding: .375rem; }
+  .import-report .duplicate-review, .report-totals { padding-inline: .75rem; }
+  .import-report li { font-size: .9375rem; }
   .advisor-log { max-height: 27svh; }
 }
 

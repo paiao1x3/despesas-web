@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Despesas | Login</title>
-  <link rel="stylesheet" href="styles.css?v=4">
-  <link rel="stylesheet" href="app.css?v=4">
-  <link rel="stylesheet" href="statement.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="app.css?v=6">
+  <link rel="stylesheet" href="statement.css?v=6">
   <script src="statement-config.js" defer></script>
   <script src="expense-sync.js" defer></script>
-  <script src="expenses.js?v=5" defer></script>
-  <script src="statement.js?v=5" defer></script>
+  <script src="expenses.js?v=6" defer></script>
+  <script src="statement.js?v=6" defer></script>
   <script src="advisor.js?v=4" defer></script>
   <script src="login.js?v=2" defer></script>
 </head>
@@ -88,7 +88,7 @@
             <label for="period">Período</label>
             <select id="period"></select>
           </div>
-          <button class="primary-button app-action" id="new-expense" type="button">Nova despesa</button>
+          <button class="primary-button app-action" id="new-expense" type="button"><span aria-hidden="true">+</span> Nova despesa</button>
         </div>
       </div>
       <p class="storage-error" id="storage-error" role="alert" hidden></p>
@@ -98,7 +98,7 @@
           <dl class="summary">
             <div><dt>Total de despesas</dt><dd id="total-spending">R$ 0,00</dd></div>
             <div><dt>Lançamentos</dt><dd id="expense-count">0</dd></div>
-            <div><dt>Maior categoria</dt><dd id="top-category">—</dd></div>
+            <div><dt>Maior categoria</dt><dd id="top-category">—</dd><dd id="top-share" hidden></dd></div>
           </dl>
           <div id="spending-breakdown" class="spending-breakdown" aria-hidden="true" hidden></div>
         </div>
@@ -147,7 +147,7 @@
         </details>
         <details class="report-panel statement-panel" id="statement-panel">
           <summary><h2>Importar extrato ou fatura com IA</h2></summary>
-          <p class="statement-notice">Após a leitura, confira as despesas registradas, as linhas ignoradas e as possíveis duplicatas.</p>
+          <p class="statement-notice">O site compara cada linha com a base completa. Possíveis duplicatas ficam fora dos totais até você confirmar que são despesas distintas.</p>
           <div class="statement-model-field">
             <label for="statement-model">Modelo da OpenAI</label>
             <select id="statement-model">
@@ -227,6 +227,7 @@
                 <select id="category-filter"></select>
               </div>
             </div>
+            <p class="expense-subtotal" id="expense-subtotal" hidden></p>
             <ul class="expense-list" id="expense-list"></ul>
             <p class="empty-state" id="expenses-empty">Nenhuma despesa neste período.</p>
           </section>

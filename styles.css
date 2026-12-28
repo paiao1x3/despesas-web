@@ -6,7 +6,7 @@
   --muted: #50645d;
   --green: #17634e;
   --focus: #2d7d66;
-  --mint: #cbefb5;
+  --mint: #c9f3bd;
   --deep-green: #10332d;
   --soft-green: #eaf3ed;
   --input-line: #98aea4;
@@ -78,6 +78,8 @@ button:focus-visible, input:focus-visible {
 
 .brand-mark i:nth-child(2) { height: .625rem; }
 .brand-mark i:nth-child(3) { height: .875rem; background: var(--green); }
+.app-brand .brand-mark { background: var(--deep-green); color: var(--mint); }
+.app-brand .brand-mark i:nth-child(3) { background: #65d9b0; }
 
 .illustration {
   position: relative;
@@ -118,9 +120,17 @@ button:focus-visible, input:focus-visible {
 }
 
 .receipt-back {
-  border: 1px solid #70a391;
-  background: #2d6758;
+  border: 1px solid #83c6b6;
+  background: linear-gradient(135deg, #579c89, #2a6559);
   transform: translate(24%, -9%) rotate(13deg);
+}
+
+.receipt-back::before {
+  content: '';
+  display: block;
+  height: 12%;
+  margin-top: 15%;
+  background: var(--deep-green);
 }
 
 .receipt-front {
@@ -164,9 +174,9 @@ button:focus-visible, input:focus-visible {
   background: #4c7e58;
 }
 
-.receipt-chart i:nth-child(2) { height: 57%; }
-.receipt-chart i:nth-child(3) { height: 48%; }
-.receipt-chart i:nth-child(4) { height: 74%; background: #9d793e; }
+.receipt-chart i:nth-child(2) { height: 57%; background: #349b80; }
+.receipt-chart i:nth-child(3) { height: 48%; background: #7293bc; }
+.receipt-chart i:nth-child(4) { height: 74%; background: #c28b42; }
 .receipt-chart i:nth-child(5) { height: 95%; background: #206753; }
 
 .content-panel {
@@ -251,6 +261,8 @@ input {
 
 .primary-button:hover { background: #104e3e; box-shadow: 0 3px 12px #143a2f24; }
 .primary-button:active { background: #103e30; }
+
+:is(input, select, textarea):focus-visible { box-shadow: 0 0 0 .25rem #58bb9626; }
 
 @keyframes arrive {
   from { opacity: 0; transform: translateY(10px); }

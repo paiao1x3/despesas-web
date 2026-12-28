@@ -124,6 +124,13 @@ const statementAssistant = (() => {
     });
   }
 
+  async function documentFingerprint(attachment) {
+    const content = attachment.slice(attachment.indexOf(',') + 1);
+    const bytes = new TextEncoder().encode(content);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
   function reportList(turn, title) {
     const section = document.createElement('details');
     section.open = true;
@@ -143,86 +150,114 @@ const statementAssistant = (() => {
   }
 
   function showImport(turn, { added, duplicates, invalid, excluded }, skipped, signal, owner, documentType) {
-    const ignored = [...excluded, ...invalid];
-    const summary = appendText(turn, 'p', '');
+    turn.classList.add('import-report');
+    const totals = appendText(turn, 'div', '', 'report-totals');
+    const amount = appendText(totals, 'div', '');
+    appendText(amount, 'span', 'Total adicionado');
+    const amountValue = appendText(amount, 'strong', '');
+    const summary = appendText(totals, 'p', '');
+    summary.setAttribute('role', 'status');
+    const saved = [...added];
+    const repeated = excluded.filter((row) => row.repeated);
+    const ignored = excluded.filter((row) => !row.repeated);
     let pendingDuplicates = duplicates.length;
-    let savedCount = 0;
-    let uncategorizedCount = 0;
+    const pendingList = reportList(turn, 'Possíveis duplicatas');
+    pendingList.parentElement.className = 'duplicate-review';
     const savedList = reportList(turn, 'Despesas registradas');
-    savedList.parentElement.hidden = true;
+    savedList.parentElement.open = !pendingDuplicates;
+    const repeatedList = reportList(turn, 'Já registradas');
+    repeatedList.parentElement.open = false;
 
     function updateSummary() {
+      const savedCents = saved.reduce((sum, expense) => sum + expense.cents, 0);
+      const uncategorized = saved.filter((expense) => expense.category === 'Outros').length;
+      amountValue.textContent = expensesApp.formatMoney(savedCents);
       summary.textContent = [
-        savedCount + (savedCount === 1 ? ' despesa registrada.' : ' despesas registradas.'),
-        uncategorizedCount ? uncategorizedCount + ' em Outros.' : '',
+        saved.length + (saved.length === 1 ? ' despesa registrada.' : ' despesas registradas.'),
+        uncategorized ? uncategorized + ' em Outros.' : '',
+        repeated.length ? repeated.length + (repeated.length === 1 ? ' já registrada.' : ' já registradas.') : '',
         pendingDuplicates ? pendingDuplicates + (pendingDuplicates === 1 ? ' possível duplicata.' : ' possíveis duplicatas.') : '',
-        ignored.length ? ignored.length + (ignored.length === 1 ? ' linha ignorada.' : ' linhas ignoradas.') : ''
+        ignored.length ? ignored.length + (ignored.length === 1 ? ' linha ignorada.' : ' linhas ignoradas.') : '',
+        invalid.length ? invalid.length + (invalid.length === 1 ? ' linha inválida.' : ' linhas inválidas.') : ''
       ].filter(Boolean).join(' ');
+      pendingList.parentElement.hidden = !pendingDuplicates;
+      savedList.parentElement.hidden = !saved.length;
+      repeatedList.parentElement.hidden = !repeated.length;
     }
 
-    function appendSaved(expense) {
-      savedCount++;
-      savedList.parentElement.hidden = false;
-      const item = appendText(savedList, 'li', expensesApp.formatExpense(expense));
-      if (expense.category === 'Outros') {
-        uncategorizedCount++;
-        appendText(item, 'p', 'Você pode editar a categoria na Base de despesas.');
-      }
-    }
-
-    for (const expense of added) appendSaved(expense);
+    for (const expense of saved) appendText(savedList, 'li', expensesApp.formatExpense(expense));
+    for (const expense of repeated) appendText(repeatedList, 'li', expensesApp.formatExpense(expense));
     updateSummary();
+    appendReportLines(turn, 'Dados inconsistentes · fora do total', invalid);
+    appendReportLines(turn, 'Linhas ignoradas', ignored);
     if (skipped) {
       appendText(turn, 'p', skipped + (skipped === 1
         ? ' linha ficou sem detalhes na resposta da IA.' : ' linhas ficaram sem detalhes na resposta da IA.'));
     }
-    if (duplicates.length) {
-      const list = reportList(turn, 'Possíveis duplicatas');
-      for (const { row, matching } of duplicates) {
-        const item = appendText(list, 'li', expensesApp.formatExpense(row));
-        appendText(item, 'p', 'Parecido com o lançamento ' + expensesApp.formatExpense(matching));
-        const accept = appendText(item, 'button', 'Confirmar despesa distinta', 'quiet-button');
-        accept.type = 'button';
-        accept.setAttribute('aria-label', 'Confirmar despesa distinta: ' + expensesApp.formatExpense(row));
-        const status = appendText(item, 'p', '');
-        status.setAttribute('role', 'status');
-        status.hidden = true;
-        accept.addEventListener('click', async () => {
-          accept.disabled = true;
-          try {
-            const result = await expensesApp.importStatement([row], { owner, confirmedMatch: matching.id, signal, documentType });
-            if (signal.aborted) return;
-            if (result.excluded.length) {
-              pendingDuplicates--;
-              ignored.push(...result.excluded);
-              updateSummary();
-              accept.remove();
-              status.textContent = result.excluded[0].reason;
-              status.hidden = false;
-              return;
-            }
-            if (result.duplicates.length) {
-              const { matching } = result.duplicates[0];
-              status.textContent = 'Confira também este lançamento na base: ' + expensesApp.formatExpense(matching);
-              status.hidden = false;
-              return;
-            }
-            if (result.added.length !== 1) throw new Error('Despesa inválida.');
-            pendingDuplicates--;
-            appendSaved(result.added[0]);
-            updateSummary();
-            accept.remove();
-            status.textContent = 'Despesa registrada.';
-          } catch {
-            if (signal.aborted) return;
-            accept.disabled = false;
-            status.textContent = 'Não foi possível salvar essa despesa. Tente novamente.';
-          }
-          status.hidden = false;
-        });
+
+    for (const duplicate of duplicates) {
+      const { row, documentId } = duplicate;
+      const item = appendText(pendingList, 'li', '');
+      appendText(item, 'strong', expensesApp.formatExpense(row));
+      if (duplicate.repeatedFile) appendText(item, 'p', 'Este arquivo já teve despesas importadas. Confira a nova leitura.');
+      const comparisons = appendText(item, 'div', '', 'duplicate-matches');
+      const actions = appendText(item, 'div', '', 'form-actions');
+      const ignore = appendText(actions, 'button', 'Já está na base', 'quiet-button');
+      const accept = appendText(actions, 'button', 'Confirmar despesa distinta', 'quiet-button');
+      ignore.type = accept.type = 'button';
+      const status = appendText(item, 'p', '');
+      status.setAttribute('role', 'status');
+      status.hidden = true;
+
+      function showMatches(matches) {
+        for (const expense of matches) {
+          appendText(comparisons, 'p', expensesApp.ownerName(expense.owner) + ' · ' + expensesApp.formatExpense(expense));
+        }
       }
+
+      function resolveDuplicate(expense) {
+        pendingDuplicates--;
+        if (expense) {
+          saved.push(expense);
+          appendText(savedList, 'li', expensesApp.formatExpense(expense));
+          savedList.parentElement.open = true;
+        } else {
+          repeated.push(row);
+          appendText(repeatedList, 'li', expensesApp.formatExpense(row));
+        }
+        item.remove();
+        updateSummary();
+      }
+
+      showMatches(duplicate.matches);
+      ignore.addEventListener('click', () => resolveDuplicate());
+      accept.addEventListener('click', async () => {
+        ignore.disabled = accept.disabled = true;
+        try {
+          const result = await expensesApp.importStatement([row], { owner, review: duplicate, signal, documentType, documentId });
+          if (signal.aborted) return;
+          if (result.excluded.some((line) => line.repeated)) {
+            resolveDuplicate();
+          } else if (result.duplicates.length) {
+            const { matches } = result.duplicates[0];
+            duplicate.matches.push(...matches);
+            showMatches(matches);
+            status.textContent = 'A base mudou. Confira também os lançamentos acima.';
+            status.hidden = false;
+          } else if (result.added.length === 1) {
+            resolveDuplicate(result.added[0]);
+          } else {
+            throw new Error('Despesa inválida.');
+          }
+        } catch {
+          if (signal.aborted) return;
+          status.textContent = 'Não foi possível confirmar a gravação. Tente novamente.';
+          status.hidden = false;
+        } finally {
+          ignore.disabled = accept.disabled = false;
+        }
+      });
     }
-    appendReportLines(turn, 'Linhas ignoradas', ignored);
   }
 
   function importInstructions() {
@@ -231,11 +266,11 @@ const statementAssistant = (() => {
       'Liste cada movimentação visível uma vez, em rows ou notes. Preserve linhas separadas com a mesma data, descrição e valor. Nos dois tipos de documento, registre em notes com kind ignored os pagamentos e totais de fatura, saldos, subtotais visíveis, entradas (inclusive resgates de investimentos), estornos, pendências e transferências identificadas entre minhas contas. Preserve pagamentos a comerciantes e contas de consumo que sejam despesas reais.',
       'Cada Pix de saída concluído com data e valor em reais deve entrar em rows. Se o destinatário ou a finalidade não estiver identificado, use categoria Outros e prossiga com a importação, sem pedir confirmação. Esta regra mantém fora pagamentos de fatura, Pix recebidos, devoluções, agendamentos e transferências identificadas entre contas próprias.',
       'Se faltarem data, valor, moeda ou informação suficiente para distinguir uma saída concluída de uma entrada, pendência ou possível pagamento de fatura, coloque a linha em notes com kind ignored e explique o motivo em reason. Em cada nota, use data AAAA-MM-DD e o valor em centavos com o sinal visível, ou null para campo incerto. Use cents null se a moeda for incerta ou diferente de BRL. O site verifica as possíveis duplicatas.',
-      'Preserve a descrição sem CPF, números de conta ou cartão e chaves Pix. Em rows, use a data completa (AAAA-MM-DD) e o valor positivo em centavos inteiros. Exemplo: R$ 12,50 vira 1250. Se faltar ano ou moeda para todo o arquivo, pergunte antes de montar a lista. Se houver mais de 60 despesas ou 100 notas, peça que eu divida o arquivo em partes.',
+      'Preserve a descrição sem CPF, números de conta ou cartão e chaves Pix. Em rows, use a data completa (AAAA-MM-DD). Copie o valor de cada movimentação em amountText com o sinal e os separadores do documento. Converta para centavos positivos inteiros em cents. Exemplo: -R$ 12,50 vira 1250. Confira cada data e cada valor com a linha original, sem usar saldos, subtotais ou o preço integral das compras parceladas. Se faltar ano ou moeda para todo o arquivo, pergunte antes de montar a lista. Se houver mais de 60 despesas ou 100 notas, peça que eu divida o arquivo em partes.',
       'Para cada despesa confirmada em rows, use uma destas categorias: ' + JSON.stringify(expensesApp.categoryNames().slice(0, 80)) + '. Se tiver certeza de que é despesa, mas não conseguir identificar uma categoria, mantenha a linha em rows com categoria Outros.',
       'Em cada linha de rows, use bank para o nome do banco da conta debitada (extrato) ou do emissor do cartão (fatura). Use o banco indicado no documento ou informado por mim. Não use o banco que recebeu o dinheiro nem a bandeira do cartão. Use null se o banco não puder ser identificado.',
       'Use reference somente para um identificador de transação visível na linha. Se estiver ausente, use null. Em documentType, escreva extrato, fatura, misto (se houver os dois) ou indefinido. Retorne um único bloco JSON no formato abaixo.',
-      '{"documentType":"extrato","rows":[{"description":"Pix enviado","date":"2026-01-10","cents":15000,"category":"Outros","bank":"Banco de exemplo","reference":null}],"notes":[{"kind":"ignored","description":"Pix recebido","date":"2026-01-10","cents":1250,"reason":"Entrada na conta."}]}'
+      '{"documentType":"extrato","rows":[{"description":"Pix enviado","date":"2026-01-10","amountText":"-150,00","cents":15000,"category":"Outros","bank":"Banco de exemplo","reference":null}],"notes":[{"kind":"ignored","description":"Pix recebido","date":"2026-01-10","cents":1250,"reason":"Entrada na conta."}]}'
     ].join('\n\n');
   }
 
@@ -333,7 +368,7 @@ const statementAssistant = (() => {
       if (!imported.invalid.length) pasteForm.reset();
       setPasteStatus('');
     } catch {
-      if (!signal.aborted) setPasteStatus('Não foi possível salvar as despesas neste navegador. Tente novamente.', true);
+      if (!signal.aborted) setPasteStatus('Não foi possível confirmar a gravação. Confira a base e tente novamente.', true);
     } finally {
       if (!signal.aborted) {
         pasteButton.disabled = false;
@@ -393,16 +428,20 @@ const statementAssistant = (() => {
 
       let imported;
       if (result.status === 'parsed') {
+        progress.textContent = 'Conferindo a base de despesas…';
+        const documentId = await documentFingerprint(attachment);
         try {
-          imported = await expensesApp.importStatement(result.rows, { owner, signal: request.signal, documentType: result.documentType, notes: audit.notes });
+          imported = await expensesApp.importStatement(result.rows, {
+            owner, signal: request.signal, documentType: result.documentType, notes: audit.notes, documentId
+          });
         } catch {
-          throw new Error('As despesas não puderam ser salvas neste navegador. Confira o armazenamento antes de tentar novamente.');
+          throw new Error('Não foi possível confirmar a gravação. Confira a base e tente novamente.');
         }
       }
       if (pending !== request) return;
       currentFile = attachment;
       awaitingDetails = result.status === 'clarify';
-      const answer = result.reply || (imported ? 'Leitura concluída.' : 'Confira o arquivo e tente novamente.');
+      const answer = imported ? 'Leitura concluída.' : result.reply || 'Confira o arquivo e tente novamente.';
       const turn = addTurn('assistant', answer);
       if (imported) {
         showImport(turn, imported, audit.skipped, conversation.signal, owner, result.documentType);

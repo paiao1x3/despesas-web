@@ -311,8 +311,9 @@ const expensesApp = (() => {
     return row;
   }
 
-  function categoryRow(name, cents, total) {
+  function categoryRow(name, cents, total, color) {
     const row = element('li');
+    row.style.setProperty('--category-color', color);
     const line = element('div', 'category-line');
     const value = element('span', 'category-value', money.format(cents / 100) + ' ');
     value.append(element('span', 'category-share', percent.format(cents / total)));
@@ -329,6 +330,11 @@ const expensesApp = (() => {
   function renderExpenses() {
     const visible = recordsForPeriod(activeOwner)
       .filter((expense) => !categoryFilter.value || expense.category === categoryFilter.value);
+    const subtotal = get('expense-subtotal');
+    subtotal.hidden = !visible.length;
+    const cents = visible.reduce((sum, expense) => sum + expense.cents, 0);
+    subtotal.replaceChildren(element('span', '', visible.length === 1 ? '1 lançamento' : visible.length + ' lançamentos'),
+      element('strong', '', money.format(cents / 100)));
     get('expense-list').replaceChildren(...visible.map((expense) => expenseRow(expense, true)));
     const empty = get('expenses-empty');
     empty.hidden = visible.length > 0;
@@ -351,14 +357,23 @@ const expensesApp = (() => {
     get('total-spending').textContent = money.format(total / 100);
     get('expense-count').textContent = records.length.toLocaleString('pt-BR');
     get('top-category').textContent = ranked[0]?.[0] || '—';
+    const share = get('top-share');
+    share.hidden = !total;
+    share.textContent = total ? percent.format(ranked[0][1] / total) + ' do total' : '';
     const breakdown = get('spending-breakdown');
-    breakdown.hidden = !ranked.length;
-    breakdown.replaceChildren(...ranked.map(([, cents]) => {
-      const segment = element('span');
-      segment.style.flexGrow = cents;
-      return segment;
-    }));
-    get('category-list').replaceChildren(...ranked.map(([name, cents]) => categoryRow(name, cents, total)));
+    breakdown.hidden = !total;
+    const colors = ['#50c5a2', '#eab361', '#939fea', '#e9897b', '#5faad0', '#a3c868', '#c088bb', '#69b7b8', '#a4b2bd'];
+    let runningTotal = 0;
+    const segments = [];
+    const categoryRows = ranked.map(([name, cents], index) => {
+      const color = colors[index % colors.length];
+      const start = 100 * runningTotal / total;
+      runningTotal += cents;
+      segments.push(color + ' ' + start + '% ' + (100 * runningTotal / total) + '%');
+      return categoryRow(name, cents, total, color);
+    });
+    breakdown.style.background = total ? 'conic-gradient(' + segments.join(', ') + ')' : '';
+    get('category-list').replaceChildren(...categoryRows);
     get('categories-empty').hidden = records.length > 0;
     get('recent-list').replaceChildren(...records.slice(0, 5)
       .map((expense) => expenseRow(expense, false, dashboardOwner.value === 'all')));
@@ -490,12 +505,14 @@ const expensesApp = (() => {
         if (expenseSync.enabled && original && JSON.stringify(original) !== JSON.stringify(existing)) {
           return { value: 'Este lançamento mudou em outro aparelho. Abra-o novamente antes de fazer a alteração.' };
         }
+        const next = latest.filter((expense) => expense.id !== id);
         const changesIdentity = update && (!existing || update.description !== existing.description ||
-          update.cents !== existing.cents || update.date !== existing.date || update.owner !== existing.owner);
-        if (changesIdentity && findDuplicate(update, latest, existing?.statementSource?.reference, id)?.confirmed) {
+          update.cents !== existing.cents || update.date !== existing.date || update.owner !== existing.owner ||
+          bankKey(update.bank) !== bankKey(existing.bank));
+        if (changesIdentity && findDuplicate(update, next.filter((expense) => expense.owner === update.owner),
+          existing?.statementSource?.reference).confirmed) {
           return { value: 'Essa despesa já está registrada para ' + people[update.owner] + '.' };
         }
-        const next = latest.filter((expense) => expense.id !== id);
         if (update) next.push({ ...existing, ...update, createdAt: existing?.createdAt ?? Date.now() });
         return { records: next };
       });
@@ -728,51 +745,60 @@ const expensesApp = (() => {
 
   function expenseMatch(candidate, known, reference) {
     const original = known.statementSource;
-    const name = comparableDescription(candidate.description);
-    const candidateBank = bankKey(candidate.bank);
-    const knownBank = bankKey(known.bank);
-    const differentBanks = candidateBank && knownBank && candidateBank !== knownBank;
-    if (!differentBanks && reference && original?.reference && reference !== original.reference) return;
-
+    const sameReference = reference && reference === original?.reference;
+    const differentReferences = reference && original?.reference && !sameReference;
+    const sameOwner = candidate.owner === known.owner;
     let possible = false;
     for (const row of [known, original]) {
-      if (!row || row.cents !== candidate.cents) continue;
+      if (!row) continue;
+      const sameAmount = row.cents === candidate.cents;
+      if (!sameAmount && !sameReference && row.date !== candidate.date) continue;
       const daysApart = Math.abs(asUTC(row.date) - asUTC(candidate.date)) / 86400000;
-      if (!differentBanks && reference && reference === original?.reference && daysApart <= 3) return 'confirmed';
-      if (daysApart > 1) continue;
-      if (!differentBanks && daysApart === 0 && normalizedWords(row.description) === normalizedWords(candidate.description)) {
-        return 'confirmed';
-      }
-      const indistinctPix = !differentBanks && daysApart === 0 &&
-        /\bpix\b/.test(normalizedWords(candidate.description)) && /\bpix\b/.test(normalizedWords(row.description)) &&
-        (isUnidentifiedPix(candidate.description) || isUnidentifiedPix(row.description));
-      const knownName = comparableDescription(row.description);
-      if (!name || !knownName) continue;
-      const [shorter, longer] = name.length <= knownName.length ? [name, knownName] : [knownName, name];
-      if (name.replaceAll(' ', '') === knownName.replaceAll(' ', '') ||
-          (daysApart === 0 && shorter.length >= 5 && (' ' + longer + ' ').includes(' ' + shorter + ' ')) ||
-          indistinctPix) {
+      const candidateBank = bankKey(candidate.bank);
+      const knownBank = bankKey(row.bank ?? known.bank);
+      const differentBanks = candidateBank && knownBank && candidateBank !== knownBank;
+      if (sameReference) {
+        if (sameAmount && !differentBanks && sameOwner && daysApart <= 3) return 'confirmed';
+        // Uma referência repetida com valor, data ou titular divergente exige conferência.
         possible = true;
       }
+      if (daysApart > 3) continue;
+      const exact = normalizedWords(row.description) === normalizedWords(candidate.description);
+      if (!sameAmount) {
+        if (exact && sameOwner && daysApart === 0 && !differentBanks && !differentReferences &&
+            !isUnidentifiedPix(candidate.description)) possible = true;
+        continue;
+      }
+      if (sameOwner && !differentBanks && !differentReferences && daysApart === 0 && exact) {
+        return 'confirmed';
+      }
+      const name = comparableDescription(candidate.description);
+      const knownName = comparableDescription(row.description);
+      const [shorter, longer] = name.length <= knownName.length ? [name, knownName] : [knownName, name];
+      const similar = exact || name.replaceAll(' ', '') === knownName.replaceAll(' ', '') ||
+        (shorter.length >= 5 && (' ' + longer + ' ').includes(' ' + shorter + ' '));
+      if (similar && (sameOwner || daysApart === 0)) possible = true;
+      if (sameOwner && !differentBanks && !differentReferences && daysApart === 0) possible = true;
     }
     if (possible) return 'possible';
   }
 
-  function findDuplicate(candidate, records, reference, ignoredId, confirmedMatch) {
-    let possible;
+  function findDuplicate(candidate, records, reference, reviewed = []) {
+    const matches = [];
     for (const known of records) {
-      if (known.owner !== candidate.owner || known.id === ignoredId) continue;
       const match = expenseMatch(candidate, known, reference);
-      if (match === 'confirmed') return { matching: known, confirmed: true };
-      if (match === 'possible' && known.id !== confirmedMatch) possible ??= { matching: known, confirmed: false };
+      if (match === 'confirmed') return { confirmed: known, matches: [] };
+      if (match === 'possible' && !reviewed.some((item) => item.id === known.id &&
+          item.date === known.date && item.description === known.description && item.cents === known.cents &&
+          item.owner === known.owner && item.bank === known.bank)) matches.push(known);
     }
-    return possible;
+    return { matches };
   }
 
   function comparableDescription(text) {
     const normalized = normalizedWords(text);
     // Bancos e leitores podem incluir o tipo de pagamento no nome da compra.
-    return normalized.replace(/\b(?:pix|debito|compra|pagamento|cartao|efetuado|realizado)\b/g, ' ')
+    return normalized.replace(/\b(?:pix|debito|compra|pagamento|cartao|efetuado|realizado|transferencia|enviado|pgto|pagto|cred|credito)\b/g, ' ')
       .replace(/\s+/g, ' ').trim().replace(/^(?:(?:p|para|de|via|em|no|na|ao) )+/, '') || normalized;
   }
 
@@ -792,7 +818,7 @@ const expensesApp = (() => {
     const words = normalizedWords(note.description);
     const reason = normalizedWords(note.reason);
     if (!/\bpix\b/.test(words) || isNonExpensePix(words) || isCardBillSummary(note.description, documentType) ||
-        /\b(?:fatura|estorno|devolucao|agendad[oa]|cancelad[oa]|pendente)\b/.test(reason)) return null;
+        isNonExpensePix('pix ' + reason) || /\b(?:fatura|entrada|moeda incerta)\b/.test(reason)) return null;
     const debit = note.cents < 0 || /\b(?:enviad[oa]|saida|debito|debitad[oa]|pagamento)\b/.test(words);
     return debit ? { ...note, cents: Math.abs(note.cents), category: 'Outros' } : null;
   }
@@ -806,26 +832,53 @@ const expensesApp = (() => {
       const billDetail = afterBill.replace(/^(?:(?:parcial|minima|via pix|por pix|por boleto) )*(?:d[aeo] )?/, '');
       const cardDetail = /^(?:cartao|cartoes|cart|credito|cc)\b/.test(billDetail) || issuer.test(billDetail);
       const genericDetail = /^(?:(?:do mes|mensal|atual|anterior|vencida|paga|quitada|liquidada|via pix|por pix|por boleto|em debito automatico|parcial|minima) *)*(?:\d[\d ]*)?$/;
-      const paid = payment.test(beforeBill) || /^(?:paga|quitada|liquidada)\b/.test(afterBill);
+      const paid = payment.test(beforeBill) || /\b(?:pix|boleto)\b/.test(beforeBill) ||
+        /^(?:paga|quitada|liquidada)\b/.test(afterBill);
       const summary = /^(?:total|valor|saldo)(?: (?:da|de))?$/.test(beforeBill);
       if ((paid || summary) && (cardDetail || genericDetail.test(afterBill))) return true;
-      if (!beforeBill && cardDetail) return true;
+      if (!beforeBill && (cardDetail || genericDetail.test(afterBill))) return true;
     }
 
     // Uma despesa paga com cartão é diferente de um pagamento feito ao emissor do cartão.
-    const cardPayment = /^(?:(?:pix|boleto) )?(?:pagamento|pagto|pgto|pagt|pgt|pag|pagar|quitacao|liquidacao|debito automatico|deb aut(?:o)?)(?: (?:parcial|minimo|automatico))? (?:d[eo] )?(?:cartao|cart|cc)(?: (?:de )?credito)?\b\s*/;
+    const cardPayment = /^(?:(?:pix|boleto) (?:enviado )?(?:para )?)?(?:pagamento|pagto|pgto|pagt|pgt|pag|pagar|quitacao|liquidacao|debito automatico|deb aut(?:o)?)(?: (?:parcial|minimo|automatico))? (?:d[eo] )?(?:cartao|cart|cc)(?: (?:de )?credito)?\b\s*/;
     if (cardPayment.test(words)) {
       const detail = words.replace(cardPayment, '');
       if (/^(?:(?:final )?\d[\d ]*)?$/.test(detail) || issuer.test(detail)) return true;
     }
     if (/\bpara pagar (?:o |meu )?cartao (?:de )?credito\b/.test(words)) return true;
     if (/^pagamento recebido(?: obrigad[oa])?$/.test(words)) return true;
-    if (documentType !== 'fatura') return false;
+    if (documentType !== 'fatura' && documentType !== 'misto') return false;
     return /^(?:pagamento|pagto|pgto|pag)(?: (?:recebido|efetuado|realizado|confirmado|registrado|processado|automatico|on line|online|em dinheiro|via pix|por pix|pix|obrigad[oa]))*(?: \d[\d ]*)?$/.test(words) ||
       /^(?:credito (?:de |do )?pagamento|debito automatico|saldo anterior|total (?:geral|a pagar)|valor a pagar|pagamento minimo)$/.test(words);
   }
 
-  async function importStatement(rows, { owner = activeOwner, signal, documentType, bank: documentBank, notes = [], confirmedMatch } = {}) {
+  function statementAmount(value) {
+    if (typeof value !== 'string') return 0;
+    // A transcrição inclui o sinal. Um crédito ou formato ambíguo não vira despesa.
+    const amount = value.toUpperCase().replace(/\s/g, '').replace('R$', '').replace('−', '-');
+    const unsigned = amount.replace(/^\((.+)\)$/, '$1').replace(/^-/, '').replace(/(?:D|-)$/, '');
+    if (!/^(?:\d+(?:[.,]\d{2})?|\d{1,3}(?:\.\d{3})+,\d{2})$/.test(unsigned)) return 0;
+    return toCents(unsigned);
+  }
+
+  function nonExpenseReason(description, documentType) {
+    if (isCardBillSummary(description, documentType)) return 'Pagamento ou total da fatura do cartão.';
+    const words = normalizedWords(description);
+    if (isNonExpensePix(words)) return 'Esta movimentação Pix não é uma despesa concluída.';
+    if (/^(?:saldo|subtotal|total de (?:entradas|saidas|debitos|creditos|compras)|total geral|limite disponivel)\b/.test(words)) {
+      return 'Saldo, limite ou total do documento.';
+    }
+    if (/^(?:estorno|reembolso|devolucao|resgate de investimento|deposito recebido|salario recebido)\b/.test(words) ||
+        /\b(?:ted|doc|transferencia) (?:recebid[oa]|entre (?:minhas )?contas proprias)\b/.test(words) ||
+        /\b(?:mesma titularidade|entre minhas contas)\b/.test(words)) {
+      return 'Entrada, devolução ou transferência entre contas próprias.';
+    }
+    return '';
+  }
+
+  async function importStatement(rows, {
+    owner = activeOwner, signal, documentType, bank: documentBank, notes = [], documentId, review
+  } = {}) {
     if (!Array.isArray(rows) || rows.length > 60) throw new Error('A leitura devolveu uma lista inválida.');
     if (!Object.hasOwn(people, owner)) throw new Error('Pessoa inválida para a importação.');
     const candidates = [...rows];
@@ -838,6 +891,8 @@ const expensesApp = (() => {
     const result = await withExpenseWrite(({ records: latest }) => {
       const personal = latest.filter((expense) => expense.owner === owner);
       const categories = [...defaultCategories, ...personal.map((expense) => expense.category)];
+      const known = [...latest];
+      const repeatedFile = documentId && latest.some((expense) => expense.statementSource?.documentId === documentId);
       const added = [];
       const duplicates = [];
       const invalid = [];
@@ -847,18 +902,19 @@ const expensesApp = (() => {
         const label = rawDescription.slice(0, 100);
         const bank = bankName(row?.bank) || bankName(documentBank);
         const line = { description: label || 'Linha ' + (index + 1), date: row?.date, cents: row?.cents, bank };
-        if (isCardBillSummary(rawDescription, documentType)) {
-          excluded.push({ ...line, reason: 'Pagamento ou total da fatura do cartão.' });
-          continue;
-        }
-        if (isNonExpensePix(normalizedWords(rawDescription))) {
-          excluded.push({ ...line, reason: 'Esta movimentação Pix não é uma despesa concluída.' });
+        const reason = nonExpenseReason(rawDescription, documentType);
+        if (reason) {
+          excluded.push({ ...line, reason });
           continue;
         }
         const issues = [];
         if (!label) issues.push('descrição ausente');
         if (!validDate(line.date)) issues.push('data ausente ou inválida');
         if (!Number.isSafeInteger(line.cents) || line.cents < 1 || line.cents > maxCents) issues.push('valor inválido para uma despesa em reais');
+        if (row?.amountText !== undefined && statementAmount(row.amountText) !== line.cents) {
+          const text = typeof row.amountText === 'string' ? row.amountText.trim().slice(0, 40) : '';
+          issues.push(text ? 'valor transcrito “' + text + '” incompatível com o débito em centavos' : 'valor transcrito ausente');
+        }
         if (issues.length) {
           invalid.push({ ...line, reason: 'Dados insuficientes para registrar a despesa (' + issues.join(', ') + ').' });
           continue;
@@ -867,18 +923,20 @@ const expensesApp = (() => {
         const candidate = { ...line, category, owner };
         const reference = typeof row.reference === 'string'
           ? normalizedWords(row.reference.slice(0, 100)).replaceAll(' ', '') : '';
-        const match = findDuplicate(candidate, [...personal, ...added], reference, undefined, confirmedMatch);
-        if (match?.confirmed) {
-          excluded.push({ ...candidate, reason: 'Despesa já registrada neste lote ou na base.' });
+        const { confirmed, matches } = findDuplicate(candidate, known, reference, review?.matches);
+        if (confirmed) {
+          excluded.push({ ...candidate, repeated: true, reason: 'Despesa já registrada neste lote ou na base.' });
           continue;
         }
-        if (match) {
-          duplicates.push({ row: { ...candidate, reference }, matching: match.matching });
+        if (matches.length || (repeatedFile && !review)) {
+          duplicates.push({ row: { ...candidate, reference }, matches, repeatedFile, documentId });
           continue;
         }
         const { date, cents, description } = candidate;
-        added.push({ ...candidate, ownerConfirmed: true, id: expenseId(), createdAt: Date.now(),
-          statementSource: { date, cents, description, reference } });
+        const expense = { ...candidate, ownerConfirmed: true, id: expenseId(), createdAt: Date.now(),
+          statementSource: { date, cents, description, bank, reference, documentId } };
+        added.push(expense);
+        known.push(expense);
       }
       return { records: added.length ? [...latest, ...added] : undefined,
         value: { added, duplicates, invalid, excluded } };
@@ -901,6 +959,8 @@ const expensesApp = (() => {
     formatMonth,
     localDate,
     normalizedWords,
+    ownerName: (owner) => people[owner],
+    formatMoney: (cents) => money.format(cents / 100),
     formatExpense({ description, date, cents, category, bank }) {
       const details = [description];
       if (validDate(date)) details.push(dateLabel.format(asUTC(date)));
