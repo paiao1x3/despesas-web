@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Despesas | Login</title>
   <link rel="stylesheet" href="styles.css?v=6">
-  <link rel="stylesheet" href="app.css?v=6">
+  <link rel="stylesheet" href="app.css?v=7">
   <link rel="stylesheet" href="statement.css?v=6">
   <script src="statement-config.js" defer></script>
-  <script src="expense-sync.js" defer></script>
-  <script src="expenses.js?v=6" defer></script>
-  <script src="statement.js?v=6" defer></script>
-  <script src="advisor.js?v=4" defer></script>
+  <script src="expense-sync.js?v=7" defer></script>
+  <script src="ledger.js?v=7" defer></script>
+  <script src="expenses.js?v=7" defer></script>
+  <script src="statement.js?v=7" defer></script>
+  <script src="advisor.js?v=7" defer></script>
   <script src="login.js?v=2" defer></script>
 </head>
 <body>
@@ -88,7 +89,7 @@
             <label for="period">Período</label>
             <select id="period"></select>
           </div>
-          <button class="primary-button app-action" id="new-expense" type="button"><span aria-hidden="true">+</span> Nova despesa</button>
+          <button class="primary-button app-action" id="new-expense" type="button"><span aria-hidden="true">+</span> Novo lançamento</button>
         </div>
       </div>
       <p class="storage-error" id="storage-error" role="alert" hidden></p>
@@ -96,17 +97,34 @@
       <section id="dashboard-view" aria-labelledby="view-title">
         <div class="spending-overview">
           <dl class="summary">
-            <div><dt>Total de despesas</dt><dd id="total-spending">R$ 0,00</dd></div>
-            <div><dt>Lançamentos</dt><dd id="expense-count">0</dd></div>
-            <div><dt>Maior categoria</dt><dd id="top-category">—</dd><dd id="top-share" hidden></dd></div>
+            <div><dt>Gasto líquido</dt><dd id="total-spending">R$ 0,00</dd></div>
+            <div><dt>Entradas</dt><dd id="cash-in">R$ 0,00</dd></div>
+            <div><dt>Saídas</dt><dd id="cash-out">R$ 0,00</dd></div>
+            <div><dt>Saldo do período</dt><dd id="cash-balance">R$ 0,00</dd></div>
           </dl>
-          <div id="spending-breakdown" class="spending-breakdown" aria-hidden="true" hidden></div>
+          <div class="summary-detail">
+            <span id="net-detail"></span>
+            <button type="button" id="view-period-records">Ver lançamentos <span aria-hidden="true">→</span></button>
+          </div>
         </div>
+        <details class="calculation">
+          <summary>Como chegamos a esses valores?</summary>
+          <div class="calculation-grid">
+            <div><h3>Gasto líquido</h3><dl id="cost-detail"></dl></div>
+            <div><h3>Fluxo da conta</h3><dl id="cash-detail"></dl></div>
+          </div>
+          <p>O saldo mostra a diferença entre entradas e saídas no período. Empréstimos e transferências entre suas contas só afetam esse saldo. Compras entram no gasto na data da compra e reembolsos na data do recebimento.</p>
+          <p>Na Base, use <strong>Vincular</strong> em uma entrada para indicar uma despesa compartilhada ou um empréstimo devolvido.</p>
+        </details>
+        <p class="legacy-note" id="legacy-note" hidden>Há lançamentos da versão anterior, tratados como despesas pagas à vista. Para conferir o saldo, edite as compras no crédito como “Compra na fatura” e importe os extratos com as entradas.</p>
         <div class="dashboard-grid">
           <section class="report-panel" aria-labelledby="categories-title">
-            <h2 id="categories-title">Gastos por categoria</h2>
+            <div class="records-header">
+              <h2 id="categories-title">Gastos brutos por categoria</h2>
+              <div id="spending-breakdown" class="spending-breakdown" aria-hidden="true" hidden></div>
+            </div>
             <ul class="category-list" id="category-list"></ul>
-            <p class="empty-state" id="categories-empty">Nenhuma despesa neste período. Use <strong>Nova despesa</strong> para registrar um gasto.</p>
+            <p class="empty-state" id="categories-empty">Nenhuma despesa neste período.</p>
           </section>
           <section class="report-panel" aria-labelledby="recent-title">
             <h2 id="recent-title">Lançamentos recentes</h2>
@@ -147,7 +165,7 @@
         </details>
         <details class="report-panel statement-panel" id="statement-panel">
           <summary><h2>Importar extrato ou fatura com IA</h2></summary>
-          <p class="statement-notice">O site compara cada linha com a base completa. Possíveis duplicatas ficam fora dos totais até você confirmar que são despesas distintas.</p>
+          <p class="statement-notice">O site compara entradas e saídas com a base completa. Possíveis duplicatas ficam fora dos totais até você confirmar que são lançamentos distintos.</p>
           <div class="statement-model-field">
             <label for="statement-model">Modelo da OpenAI</label>
             <select id="statement-model">
@@ -177,7 +195,7 @@
         </details>
         <div class="expenses-grid">
           <section class="report-panel" aria-labelledby="expense-form-title">
-            <h2 id="expense-form-title">Registrar despesa</h2>
+            <h2 id="expense-form-title">Novo lançamento</h2>
             <form class="expense-form" id="expense-form" method="post">
               <div class="field" id="expense-owner-field" hidden>
                 <label for="expense-owner">Pessoa</label>
@@ -185,6 +203,11 @@
                   <option value="joao">João</option>
                   <option value="camille">Camille</option>
                 </select>
+              </div>
+              <div class="field">
+                <label for="expense-movement">Tipo de lançamento</label>
+                <select id="expense-movement" name="movement" aria-describedby="movement-help" required></select>
+                <small id="movement-help"></small>
               </div>
               <div class="field">
                 <label for="expense-description">Descrição</label>
@@ -200,7 +223,7 @@
                   <input id="expense-date" name="date" type="date" min="1900-01-01" max="9999-12-31" required>
                 </div>
               </div>
-              <div class="field">
+              <div class="field" id="expense-category-field">
                 <label for="expense-category">Categoria</label>
                 <select id="expense-category" name="category" required></select>
               </div>
@@ -213,7 +236,7 @@
                 <input id="expense-bank" name="bank" maxlength="60" placeholder="Ex.: Itaú">
               </div>
               <div class="form-actions">
-                <button class="primary-button app-action" id="save-expense" type="submit">Salvar despesa</button>
+                <button class="primary-button app-action" id="save-expense" type="submit">Salvar lançamento</button>
                 <button class="quiet-button" id="cancel-edit" type="button" hidden>Cancelar</button>
               </div>
               <p class="form-status" id="expense-status" role="status"></p>
@@ -244,8 +267,12 @@
         <p class="records-note" id="sync-status" role="status" hidden></p>
         <div class="records-filters">
           <div class="field records-search">
-            <label for="records-search">Buscar por descrição, categoria ou banco</label>
-            <input id="records-search" type="search" autocomplete="off">
+            <label for="records-search">Buscar na base</label>
+            <input id="records-search" type="search" placeholder="Descrição, categoria ou banco" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="records-movement">Tipo</label>
+            <select id="records-movement"><option value="all">Todos os tipos</option></select>
           </div>
           <div class="field">
             <label for="records-owner">Pessoa</label>
@@ -261,8 +288,8 @@
           </div>
         </div>
         <p class="records-summary" id="records-summary" role="status"></p>
-        <div class="records-scroll" id="records-table" role="region" aria-label="Tabela de despesas" tabindex="0" hidden>
-          <table class="records-table" aria-label="Despesas salvas">
+        <div class="records-scroll" id="records-table" role="region" aria-label="Tabela de lançamentos" tabindex="0" hidden>
+          <table class="records-table" aria-label="Lançamentos salvos">
             <thead><tr>
               <th scope="col">Descrição</th>
               <th scope="col">Valor</th>
@@ -270,17 +297,39 @@
               <th scope="col">Pessoa</th>
               <th scope="col">Categoria</th>
               <th scope="col">Banco</th>
-              <th scope="col">Ação</th>
+              <th scope="col">Ações</th>
             </tr></thead>
             <tbody id="records-body"></tbody>
           </table>
         </div>
         <p class="empty-state" id="records-empty" hidden></p>
+        <dialog id="link-dialog" aria-labelledby="link-title">
+          <form id="link-form" class="expense-form">
+            <h2 id="link-title">Vincular entrada</h2>
+            <p id="link-receipt"></p>
+            <div class="field">
+              <label for="link-mode">O que aconteceu?</label>
+              <select id="link-mode">
+                <option value="reimbursement">Recebi parte de uma despesa de volta</option>
+                <option value="neutralIn">Recebi um empréstimo e devolvi o valor</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="link-target" id="target-label">Despesa original</label>
+              <select id="link-target" required></select>
+            </div>
+            <p id="link-preview" role="status"></p>
+            <div class="form-actions">
+              <button class="primary-button app-action" type="submit" id="link-save">Salvar vínculo</button>
+              <button class="quiet-button" type="button" id="link-cancel">Cancelar</button>
+            </div>
+          </form>
+        </dialog>
       </section>
       <section class="advisor-panel report-panel" id="advisor-view" aria-labelledby="view-title" hidden>
         <div class="advisor-header">
           <div>
-            <h2>Converse sobre seus gastos</h2>
+            <h2>Converse sobre seus gastos e seu saldo</h2>
             <p class="statement-notice">O site envia à OpenAI um resumo dos lançamentos selecionados a cada pergunta.</p>
           </div>
           <div class="advisor-filters">
@@ -309,7 +358,8 @@
         <p class="storage-error" id="advisor-setup" hidden>O serviço de IA ainda precisa ser configurado.</p>
         <div class="statement-log advisor-log" id="advisor-log" role="log" aria-label="Conversa com o assessor">
           <div class="advisor-prompts" id="advisor-prompts">
-            <p>O que você quer entender sobre suas despesas?</p>
+            <p>O que você quer entender sobre suas finanças?</p>
+            <button class="quiet-button chatgpt-import-control" type="button" data-question="Quanto gastei de fato? Mostre os reembolsos, as entradas, as saídas e o saldo do período.">Entender meu saldo</button>
             <button class="quiet-button chatgpt-import-control" type="button" data-question="Compare meus gastos mês a mês.">Comparar meses</button>
             <button class="quiet-button chatgpt-import-control" type="button" data-question="Em quais categorias mais gastei no período?">Ver onde mais gastei</button>
           </div>

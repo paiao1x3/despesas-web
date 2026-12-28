@@ -37,7 +37,7 @@ const expenseSync = (() => {
 
     let response;
     try {
-      response = await fetch(endpoint + path, {
+      response = await fetch(endpoint + (authenticated ? '?ledger=2' : path), {
         method, headers, signal, cache: 'no-store', body: payload && JSON.stringify(payload)
       });
     } catch {

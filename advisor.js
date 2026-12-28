@@ -17,7 +17,7 @@ const advisorApp = (() => {
   const historyLimit = 6;
   const monthNames = 'janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro'.split(' ');
   const ignoredWords = new Set([
-    ...monthNames,
+    ...monthNames, ...'banco bancos entrou entradas entrada recebimentos saiu saida saidas saldo fluxo caixa liquido liquida bruto bruta'.split(' '),
     ...('agora ainda algum alguns analise assessor ate cada como com comparacao compare comparar compra compras das deles dentro desses dia dias dos entre essa esse esta este essas estes foi gastei gastamos gasto gastos gastando houve isso isto mais maior maiores media mesmo menores menos mensal meu meus minha minhas mes meses muda mudou nao nosso onde outro outros para passado passada paguei pagamentos pelo pelos pela pelas periodo pode por porque quais qual quando quanto recebi reais registrados resumo seja sim sobre tem tenha teve tivemos todos total totais uma valores ver veja ano anos despesa despesas categorias categoria lancamento lancamentos').split(' ')
   ]);
   let messages = [];
@@ -109,36 +109,64 @@ const advisorApp = (() => {
     }
   }
 
-  function addTotal(map, key, cents) {
-    const total = map.get(key) || { cents: 0, count: 0 };
-    total.cents += cents;
-    total.count++;
-    map.set(key, total);
+  const monthOf = (row) => row.date.slice(0, 7);
+  const bankOf = (row) => row.bank || 'Não informado';
+  const personOf = (row) => expensesApp.ownerName(row.owner);
+  const wordsOf = (row) => new Set(expensesApp.normalizedWords([row.description, row.category, row.bank].join(' ')).split(' '));
+  const latestFirst = ([first], [second]) => second.localeCompare(first);
+
+  function groupBy(rows, keyOf) {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = keyOf(row);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    return groups;
   }
 
-  function asTriples(map) {
-    return [...map].map(([name, { cents, count }]) => [name, cents, count]);
+  function summaries(groups) {
+    return [...groups].map(([key, rows]) => {
+      const { net, inflow, outflow, balance, gross, reimbursements } = ledger.summarize(rows);
+      return [key, net, rows.length, inflow, outflow, balance, gross, reimbursements];
+    });
+  }
+
+  function movementTotals(rows) {
+    return [...groupBy(rows, ledger.movementOf)].map(([type, group]) =>
+      [type, group.reduce((total, row) => total + row.cents, 0), group.length]);
+  }
+
+  // Preserve os totais e os meses pedidos antes de descartar detalhes pelo limite do serviço.
+  function limitContext(data) {
+    const encoder = new TextEncoder();
+    const fits = () => encoder.encode(JSON.stringify(data)).length <= 14000;
+    if (fits()) return data;
+    data.truncated = true;
+    const lists = [
+      [data.monthBanks, 1], [data.monthPeople, 1], [data.monthCategories, 1], [data.monthMovements, 1],
+      ...data.matches.map(({ months }) => [months, 2]), [data.months, 2], [data.banks, 2],
+      [data.largestExamples, 1], [data.categories, 2], [data.monthBanks, 0], [data.monthCategories, 0]
+    ];
+    for (const [list, keep] of lists) {
+      while (list.length > keep) {
+        list.pop();
+        if (fits()) return data;
+      }
+    }
+    return data;
   }
 
   function buildContext(records, scope, question, previousQuestion) {
     const selected = records.filter(({ date }) => scope === 'all' || date.startsWith(scope + '-'));
-    const byMonth = new Map();
-    const byCategory = new Map();
-    const categoriesByMonth = new Map();
-    let totalCents = 0;
-    for (const row of selected) {
-      const month = row.date.slice(0, 7);
-      addTotal(byMonth, month, row.cents);
-      addTotal(byCategory, row.category, row.cents);
-      if (!categoriesByMonth.has(month)) categoriesByMonth.set(month, new Map());
-      addTotal(categoriesByMonth.get(month), row.category, row.cents);
-      totalCents += row.cents;
-    }
+    const originals = new Map(records.map(row => [row.id, row]));
+    const totals = ledger.summarize(selected);
+    const byMonth = groupBy(selected, monthOf);
     const today = expensesApp.localDate();
     const thisMonth = today.slice(0, 7);
     const [year, month] = thisMonth.split('-').map(Number);
     const previousMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
-    const monthly = asTriples(byMonth).sort(([first], [second]) => second.localeCompare(first));
+    const monthly = summaries(byMonth).sort(latestFirst);
     const periodMatches = (text) => {
       const normalized = expensesApp.normalizedWords(text);
       const tokens = new Set(normalized.split(' '));
@@ -162,50 +190,79 @@ const advisorApp = (() => {
     const largestMonths = monthly.slice().sort((first, second) => second[1] - first[1]).slice(0, 3);
     const monthsToSend = new Set([...requested.slice(0, 24), ...largestMonths.map(([key]) => key),
       ...monthly.map(([key]) => key)].slice(0, 48));
+    const requestedFirst = (a, b) => Number(requested.includes(b[0])) - Number(requested.includes(a[0])) || latestFirst(a, b);
     const termMatches = (text) => {
       const terms = [...new Set(expensesApp.normalizedWords(text).split(' '))]
-        .filter((word) => (word === '99' || (word.length >= 3 && /[a-z]/.test(word))) && !ignoredWords.has(word));
-      const matches = new Map(terms.map((term) => [term, { cents: 0, count: 0, months: new Map() }]));
+        .filter((word) => (['99', 'bb', 'c6', 'nu'].includes(word) || (word.length >= 3 && /[a-z]/.test(word))) && !ignoredWords.has(word));
+      const matches = new Map(terms.map((term) => [term, []]));
       if (!matches.size) return [];
       for (const row of selected) {
-        const words = new Set(expensesApp.normalizedWords(row.description + ' ' + row.category).split(' '));
-        for (const word of words) {
-          const found = matches.get(word);
-          if (!found) continue;
-          found.cents += row.cents;
-          found.count++;
-          addTotal(found.months, row.date.slice(0, 7), row.cents);
+        const words = wordsOf(row);
+        const original = row.movement === 'reimbursement' && originals.get(row.relatedId);
+        if (original) {
+          for (const word of expensesApp.normalizedWords(original.description).split(' ')) words.add(word);
         }
+        for (const word of words) matches.get(word)?.push(row);
       }
-      return [...matches].sort((first, second) => Number(Boolean(second[1].count)) - Number(Boolean(first[1].count))).slice(0, 3)
-        .map(([term, { cents, count, months }]) => ({
-          term, cents, count, months: asTriples(months).filter(([key]) => monthsToSend.has(key))
-            .sort(([first], [second]) => second.localeCompare(first)).slice(0, 24)
-        }));
+      const best = [...matches].sort((a, b) => Number(Boolean(b[1].length)) - Number(Boolean(a[1].length))).slice(0, 3);
+      const found = best.filter(([, rows]) => rows.length);
+      if (found.length > 1) {
+        const others = found.slice(1).map(([, rows]) => new Set(rows));
+        best.push([found.map(([term]) => term).join(' + '), found[0][1].filter((row) => others.every((set) => set.has(row)))]);
+      }
+      return best.map(([term, rows]) => {
+        const totals = ledger.summarize(rows);
+        return {
+          term, cents: totals.net, count: rows.length, totals,
+          people: owner.value === 'all' ? summaries(groupBy(rows, personOf)) : [],
+          months: summaries(groupBy(rows, monthOf)).filter(([key]) => monthsToSend.has(key)).sort(requestedFirst).slice(0, 24)
+        };
+      });
     };
     let matches = termMatches(question);
     if (!matches.length && previousQuestion) matches = termMatches(previousQuestion);
     const relevant = new Set(matches.map(({ term }) => term));
-    const topCategories = (totals, limit) => asTriples(totals).sort((first, second) => {
-      const mentioned = ([name]) => expensesApp.normalizedWords(name).split(' ').some((word) => relevant.has(word));
-      return Number(mentioned(second)) - Number(mentioned(first)) || second[1] - first[1];
-    }).slice(0, limit);
+    const mentioned = ([name]) => expensesApp.normalizedWords(name).split(' ').some((word) => relevant.has(word));
+    const mentionedFirst = (a, b) => Number(mentioned(b)) - Number(mentioned(a));
+    const topCategories = (rows, limit) => [...groupBy(rows.filter((row) => ledger.expenseCents(row)), (row) => row.category)]
+      .map(([name, group]) => [name.slice(0, 60), ledger.summarize(group).net, group.length])
+      .sort((a, b) => mentionedFirst(a, b) || b[1] - a[1]).slice(0, limit);
+    const banks = (rows) => summaries(groupBy(rows, bankOf)).sort((a, b) => mentionedFirst(a, b) || b[2] - a[2]).slice(0, 12);
+    const people = (rows) => summaries(groupBy(rows, personOf));
     const detailedMonths = [...new Set([...requested, ...monthly.map(([key]) => key)])].slice(0, 6);
-    const wantsTransactions = /\b(?:maiores?|mais caras?|lancamentos|transacoes|itens)\b/.test(expensesApp.normalizedWords(question));
+    const details = (summarize) => detailedMonths.map((key) => [key, summarize(byMonth.get(key))]);
+    const normalized = expensesApp.normalizedWords(question);
+    const wantsTransactions = /\b(?:maior|maiores|mais caras?|lancamentos|transacoes|itens)\b/.test(normalized);
+    const wantsInflow = /\b(?:entradas?|recebi|entrou|recebimentos?)\b/.test(normalized);
+    const wantsOutflow = /\b(?:saidas?|saiu)\b/.test(normalized);
+    const expensesOnly = !wantsInflow && !wantsOutflow && /\b(?:gastos?|despesas?|compras?|caras?)\b/.test(normalized);
+    const matchedWords = matches.filter(({ count }) => count > 0).map(({ term }) => term);
     const sample = wantsTransactions ? selected
       .filter(({ date }) => !requested.length || requested.includes(date.slice(0, 7)))
+      .filter((row) => !expensesOnly || ledger.expenseCents(row) > 0)
+      .filter((row) => !wantsInflow && !wantsOutflow || (wantsInflow && ledger.cashDirection(row) > 0) ||
+        (wantsOutflow && ledger.cashDirection(row) < 0))
+      .filter((row) => {
+        if (!matchedWords.length) return true;
+        const words = wordsOf(row);
+        return matchedWords.some((term) => words.has(term));
+      })
       .sort((first, second) => second.cents - first.cents)
       .slice(0, 6)
-      .map(({ date, description, cents, category }) => [date, description.slice(0, 100), cents, category.slice(0, 40)]) : [];
-    return {
+      .map((row) => [row.date, row.description.slice(0, 100), row.cents, row.category.slice(0, 40),
+        ledger.movementOf(row), bankOf(row), personOf(row)]) : [];
+    return limitContext({
       scope, person: owner.selectedOptions[0].textContent, today,
-      totalCents, count: selected.length, monthCount: monthly.length,
+      totalCents: totals.net, totals, count: selected.length, monthCount: monthly.length,
+      legacyCount: selected.filter(row => !row.movement).length,
       firstMonth: monthly.at(-1)?.[0], lastMonth: monthly[0]?.[0],
-      months: monthly.filter(([key]) => monthsToSend.has(key)),
-      categories: topCategories(byCategory, 12),
-      monthCategories: detailedMonths.map((key) => [key, topCategories(categoriesByMonth.get(key), 6)]),
+      months: monthly.filter(([key]) => monthsToSend.has(key)).sort(requestedFirst),
+      movements: movementTotals(selected), monthMovements: details(movementTotals),
+      people: people(selected), monthPeople: owner.value === 'all' ? details(people) : [],
+      banks: banks(selected), monthBanks: details(banks),
+      categories: topCategories(selected, 12), monthCategories: details((rows) => topCategories(rows, 6)),
       matches, largestExamples: sample
-    };
+    });
   }
 
   function setBusy(active) {
@@ -258,7 +315,7 @@ const advisorApp = (() => {
       return;
     }
     if (!data.count) {
-      setStatus('Cadastre ou importe uma despesa para começar a análise.', true);
+      setStatus('Cadastre ou importe uma movimentação para começar a análise.', true);
       return;
     }
     const controller = new AbortController();
@@ -267,13 +324,16 @@ const advisorApp = (() => {
     setBusy(true);
     setStatus('Analisando com ' + model.selectedOptions[0].label + '…');
     try {
+      const history = messages.slice(-4).map(({ role, text }) => ({ role, text: text.slice(0, 500) }));
+      const payload = { question, history, data, model: model.value };
+      while (history.length && new TextEncoder().encode(JSON.stringify(payload)).length > 24000) history.shift();
       const result = await fetch(endpoint, {
         method: 'POST',
         credentials: 'omit',
         redirect: 'error',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, history: messages.slice(-4), data, model: model.value })
+        body: JSON.stringify(payload)
       });
       const response = await result.json();
       if (!result.ok) throw new Error(response.error || 'O assessor está indisponível.');
