@@ -142,9 +142,8 @@ const statementAssistant = (() => {
     }
   }
 
-  function showImport(turn, { added, duplicates, invalid, excluded }, { notes, skipped }, signal, owner, documentType) {
-    const review = [...invalid, ...notes.filter((row) => row.kind === 'review')];
-    const ignored = [...excluded, ...notes.filter((row) => row.kind === 'ignored')];
+  function showImport(turn, { added, duplicates, invalid, excluded }, skipped, signal, owner, documentType) {
+    const ignored = [...excluded, ...invalid];
     const summary = appendText(turn, 'p', '');
     let pendingDuplicates = duplicates.length;
     let savedCount = 0;
@@ -155,8 +154,7 @@ const statementAssistant = (() => {
     function updateSummary() {
       summary.textContent = [
         savedCount + (savedCount === 1 ? ' despesa registrada.' : ' despesas registradas.'),
-        uncategorizedCount ? uncategorizedCount + ' em Outros para revisar a categoria.' : '',
-        review.length ? review.length + (review.length === 1 ? ' linha precisa de confirmação.' : ' linhas precisam de confirmação.') : '',
+        uncategorizedCount ? uncategorizedCount + ' em Outros.' : '',
         pendingDuplicates ? pendingDuplicates + (pendingDuplicates === 1 ? ' possível duplicata.' : ' possíveis duplicatas.') : '',
         ignored.length ? ignored.length + (ignored.length === 1 ? ' linha ignorada.' : ' linhas ignoradas.') : ''
       ].filter(Boolean).join(' ');
@@ -168,13 +166,12 @@ const statementAssistant = (() => {
       const item = appendText(savedList, 'li', expensesApp.formatExpense(expense));
       if (expense.category === 'Outros') {
         uncategorizedCount++;
-        appendText(item, 'p', 'Despesa registrada em Outros. Confira se há uma categoria mais adequada.');
+        appendText(item, 'p', 'Você pode editar a categoria na Base de despesas.');
       }
     }
 
     for (const expense of added) appendSaved(expense);
     updateSummary();
-    appendReportLines(turn, 'Linhas que precisam de confirmação', review);
     if (skipped) {
       appendText(turn, 'p', skipped + (skipped === 1
         ? ' linha ficou sem detalhes na resposta da IA.' : ' linhas ficaram sem detalhes na resposta da IA.'));
@@ -232,13 +229,13 @@ const statementAssistant = (() => {
     return [
       'Leia o extrato bancário ou a fatura de cartão que anexei. Confira todas as páginas. Em extratos, extraia despesas efetivamente debitadas em reais (BRL). Em faturas, extraia as compras, parcelas e tarifas individuais cobradas nesta fatura em BRL.',
       'Liste cada movimentação visível uma vez, em rows ou notes. Preserve linhas separadas com a mesma data, descrição e valor. Nos dois tipos de documento, registre em notes com kind ignored os pagamentos e totais de fatura, saldos, subtotais visíveis, entradas (inclusive resgates de investimentos), estornos, pendências e transferências identificadas entre minhas contas. Preserve pagamentos a comerciantes e contas de consumo que sejam despesas reais.',
-      'Ignore os pagamentos de fatura feitos por Pix, boleto ou débito automático, inclusive parciais e feitos por outro banco. Se a linha puder ser pagamento de fatura mas isso não estiver claro, coloque-a em notes com kind review.',
-      'Use notes com kind review para cada linha cuja finalidade, data, moeda ou valor não puder confirmar, inclusive Pix enviado a pessoa sem indicação do motivo. Explique o que falta em reason. Em cada nota, use data AAAA-MM-DD e valor em centavos conforme o sinal visível, ou null quando o campo não puder ser confirmado. Omita o valor em centavos quando a moeda for incerta ou diferente de BRL.',
+      'Cada Pix de saída concluído com data e valor em reais deve entrar em rows. Se o destinatário ou a finalidade não estiver identificado, use categoria Outros e prossiga com a importação, sem pedir confirmação. Esta regra mantém fora pagamentos de fatura, Pix recebidos, devoluções, agendamentos e transferências identificadas entre contas próprias.',
+      'Se faltarem data, valor, moeda ou informação suficiente para distinguir uma saída concluída de uma entrada, pendência ou possível pagamento de fatura, coloque a linha em notes com kind ignored e explique o motivo em reason. Em cada nota, use data AAAA-MM-DD e o valor em centavos com o sinal visível, ou null para campo incerto. Use cents null se a moeda for incerta ou diferente de BRL. O site verifica as possíveis duplicatas.',
       'Preserve a descrição sem CPF, números de conta ou cartão e chaves Pix. Em rows, use a data completa (AAAA-MM-DD) e o valor positivo em centavos inteiros. Exemplo: R$ 12,50 vira 1250. Se faltar ano ou moeda para todo o arquivo, pergunte antes de montar a lista. Se houver mais de 60 despesas ou 100 notas, peça que eu divida o arquivo em partes.',
       'Para cada despesa confirmada em rows, use uma destas categorias: ' + JSON.stringify(expensesApp.categoryNames().slice(0, 80)) + '. Se tiver certeza de que é despesa, mas não conseguir identificar uma categoria, mantenha a linha em rows com categoria Outros.',
       'Em cada linha de rows, use bank para o nome do banco da conta debitada (extrato) ou do emissor do cartão (fatura). Use o banco indicado no documento ou informado por mim. Não use o banco que recebeu o dinheiro nem a bandeira do cartão. Use null se o banco não puder ser identificado.',
       'Use reference somente para um identificador de transação visível na linha. Se estiver ausente, use null. Em documentType, escreva extrato, fatura, misto (se houver os dois) ou indefinido. Retorne um único bloco JSON no formato abaixo.',
-      '{"documentType":"extrato","rows":[{"description":"Exemplo de compra","date":"2026-01-10","cents":1250,"category":"Alimentação","bank":"Banco de exemplo","reference":null}],"notes":[{"kind":"review","description":"Pix enviado","date":"2026-01-10","cents":-15000,"reason":"O documento não informa a finalidade do Pix."}]}'
+      '{"documentType":"extrato","rows":[{"description":"Pix enviado","date":"2026-01-10","cents":15000,"category":"Outros","bank":"Banco de exemplo","reference":null}],"notes":[{"kind":"ignored","description":"Pix recebido","date":"2026-01-10","cents":1250,"reason":"Entrada na conta."}]}'
     ].join('\n\n');
   }
 
@@ -253,8 +250,10 @@ const statementAssistant = (() => {
           (note.cents !== null && !Number.isSafeInteger(note.cents)))) return null;
     return {
       skipped,
-      notes: notes.map(({ kind, description, date, cents, reason }) => ({
-        kind, description: description.trim().slice(0, 100), date, cents, reason: reason.trim().slice(0, 200)
+      notes: notes.map(({ kind, description, date, cents, reason, bank, reference }) => ({
+        kind, description: description.trim().slice(0, 100), date, cents, reason: reason.trim().slice(0, 200),
+        bank: typeof bank === 'string' ? bank.trim().slice(0, 60) : '',
+        reference: typeof reference === 'string' ? reference.trim().slice(0, 100) : ''
       }))
     };
   }
@@ -327,10 +326,10 @@ const statementAssistant = (() => {
     pasteResults.replaceChildren();
     try {
       const { rows, audit, documentType } = parsed;
-      const imported = await expensesApp.importStatement(rows, { owner, signal, documentType, bank: pasteBank.value });
+      const imported = await expensesApp.importStatement(rows, { owner, signal, documentType, bank: pasteBank.value, notes: audit.notes });
       if (signal.aborted) return;
       pasteResults.hidden = false;
-      showImport(pasteResults, imported, audit, signal, owner, documentType);
+      showImport(pasteResults, imported, audit.skipped, signal, owner, documentType);
       if (!imported.invalid.length) pasteForm.reset();
       setPasteStatus('');
     } catch {
@@ -395,7 +394,7 @@ const statementAssistant = (() => {
       let imported;
       if (result.status === 'parsed') {
         try {
-          imported = await expensesApp.importStatement(result.rows, { owner, signal: request.signal, documentType: result.documentType });
+          imported = await expensesApp.importStatement(result.rows, { owner, signal: request.signal, documentType: result.documentType, notes: audit.notes });
         } catch {
           throw new Error('As despesas não puderam ser salvas neste navegador. Confira o armazenamento antes de tentar novamente.');
         }
@@ -406,7 +405,7 @@ const statementAssistant = (() => {
       const answer = result.reply || (imported ? 'Leitura concluída.' : 'Confira o arquivo e tente novamente.');
       const turn = addTurn('assistant', answer);
       if (imported) {
-        showImport(turn, imported, audit, conversation.signal, owner, result.documentType);
+        showImport(turn, imported, audit.skipped, conversation.signal, owner, result.documentType);
         log.scrollTop += turn.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientTop;
       }
       transcript = [

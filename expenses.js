@@ -743,11 +743,15 @@ const expensesApp = (() => {
       if (!differentBanks && daysApart === 0 && normalizedWords(row.description) === normalizedWords(candidate.description)) {
         return 'confirmed';
       }
+      const indistinctPix = !differentBanks && daysApart === 0 &&
+        /\bpix\b/.test(normalizedWords(candidate.description)) && /\bpix\b/.test(normalizedWords(row.description)) &&
+        (isUnidentifiedPix(candidate.description) || isUnidentifiedPix(row.description));
       const knownName = comparableDescription(row.description);
       if (!name || !knownName) continue;
       const [shorter, longer] = name.length <= knownName.length ? [name, knownName] : [knownName, name];
       if (name.replaceAll(' ', '') === knownName.replaceAll(' ', '') ||
-          (daysApart === 0 && shorter.length >= 5 && (' ' + longer + ' ').includes(' ' + shorter + ' '))) {
+          (daysApart === 0 && shorter.length >= 5 && (' ' + longer + ' ').includes(' ' + shorter + ' ')) ||
+          indistinctPix) {
         possible = true;
       }
     }
@@ -770,6 +774,27 @@ const expensesApp = (() => {
     // Bancos e leitores podem incluir o tipo de pagamento no nome da compra.
     return normalized.replace(/\b(?:pix|debito|compra|pagamento|cartao|efetuado|realizado)\b/g, ' ')
       .replace(/\s+/g, ' ').trim().replace(/^(?:(?:p|para|de|via|em|no|na|ao) )+/, '') || normalized;
+  }
+
+  function isUnidentifiedPix(description) {
+    const words = normalizedWords(description);
+    return /^(?:(?:transferencia|pagamento|debito|saida) (?:por |via )?)?pix(?: (?:enviado|efetuado|realizado|saida|debito))?$/.test(words) ||
+      (/\bpix\b/.test(words) && /\b(?:sem (?:destino|destinatario|favorecido|identificacao|finalidade)|(?:destino|destinatario|favorecido|finalidade) nao identificad[oa])\b/.test(words));
+  }
+
+  function isNonExpensePix(words) {
+    return /\bpix\b/.test(words) && /\b(?:recebid[oa]|recebimento|estorno|estornad[oa]|devolucao|devolvid[oa]|agendad[oa]|pendente|cancelad[oa]|contas? proprias?|(?:mesma|propria) titularidade|minhas contas)\b/.test(words);
+  }
+
+  function recoverPixDebit(note, documentType) {
+    if (note.kind !== 'review' || documentType === 'fatura' || !validDate(note.date) ||
+        !Number.isSafeInteger(note.cents) || !note.cents || Math.abs(note.cents) > maxCents) return null;
+    const words = normalizedWords(note.description);
+    const reason = normalizedWords(note.reason);
+    if (!/\bpix\b/.test(words) || isNonExpensePix(words) || isCardBillSummary(note.description, documentType) ||
+        /\b(?:fatura|estorno|devolucao|agendad[oa]|cancelad[oa]|pendente)\b/.test(reason)) return null;
+    const debit = note.cents < 0 || /\b(?:enviad[oa]|saida|debito|debitad[oa]|pagamento)\b/.test(words);
+    return debit ? { ...note, cents: Math.abs(note.cents), category: 'Outros' } : null;
   }
 
   function isCardBillSummary(description, documentType) {
@@ -800,17 +825,24 @@ const expensesApp = (() => {
       /^(?:credito (?:de |do )?pagamento|debito automatico|saldo anterior|total (?:geral|a pagar)|valor a pagar|pagamento minimo)$/.test(words);
   }
 
-  async function importStatement(rows, { owner = activeOwner, signal, documentType, bank: documentBank, confirmedMatch } = {}) {
+  async function importStatement(rows, { owner = activeOwner, signal, documentType, bank: documentBank, notes = [], confirmedMatch } = {}) {
     if (!Array.isArray(rows) || rows.length > 60) throw new Error('A leitura devolveu uma lista inválida.');
     if (!Object.hasOwn(people, owner)) throw new Error('Pessoa inválida para a importação.');
+    const candidates = [...rows];
+    const ignoredNotes = [];
+    for (const note of notes) {
+      const recovered = recoverPixDebit(note, documentType);
+      if (recovered) candidates.push(recovered);
+      else ignoredNotes.push(note);
+    }
     const result = await withExpenseWrite(({ records: latest }) => {
       const personal = latest.filter((expense) => expense.owner === owner);
       const categories = [...defaultCategories, ...personal.map((expense) => expense.category)];
       const added = [];
       const duplicates = [];
       const invalid = [];
-      const excluded = [];
-      for (const [index, row] of rows.entries()) {
+      const excluded = [...ignoredNotes];
+      for (const [index, row] of candidates.entries()) {
         const rawDescription = typeof row?.description === 'string' ? row.description.trim() : '';
         const label = rawDescription.slice(0, 100);
         const bank = bankName(row?.bank) || bankName(documentBank);
@@ -819,15 +851,19 @@ const expensesApp = (() => {
           excluded.push({ ...line, reason: 'Pagamento ou total da fatura do cartão.' });
           continue;
         }
+        if (isNonExpensePix(normalizedWords(rawDescription))) {
+          excluded.push({ ...line, reason: 'Esta movimentação Pix não é uma despesa concluída.' });
+          continue;
+        }
         const issues = [];
         if (!label) issues.push('descrição ausente');
         if (!validDate(line.date)) issues.push('data ausente ou inválida');
         if (!Number.isSafeInteger(line.cents) || line.cents < 1 || line.cents > maxCents) issues.push('valor inválido para uma despesa em reais');
         if (issues.length) {
-          invalid.push({ ...line, reason: 'Confira os dados da linha (' + issues.join(', ') + ').' });
+          invalid.push({ ...line, reason: 'Dados insuficientes para registrar a despesa (' + issues.join(', ') + ').' });
           continue;
         }
-        const category = categories.find((name) => name === row.category) || 'Outros';
+        const category = isUnidentifiedPix(rawDescription) ? 'Outros' : categories.find((name) => name === row.category) || 'Outros';
         const candidate = { ...line, category, owner };
         const reference = typeof row.reference === 'string'
           ? normalizedWords(row.reference.slice(0, 100)).replaceAll(' ', '') : '';
