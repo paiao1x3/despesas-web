@@ -2,6 +2,7 @@ const advisorApp = (() => {
   const get = (id) => document.getElementById(id);
   const owner = get('advisor-owner');
   const period = get('advisor-period');
+  const model = get('advisor-model');
   const log = get('advisor-log');
   const prompts = get('advisor-prompts');
   const form = get('advisor-form');
@@ -11,6 +12,7 @@ const advisorApp = (() => {
   const status = get('advisor-status');
   const setup = get('advisor-setup');
   const endpoint = statementAssistant.endpoint && new URL('/api/advisor', statementAssistant.endpoint).href;
+  const modelPreference = 'despesas.advisor.model';
   const historyKey = 'despesas.advisor.history.v1';
   const historyLimit = 6;
   const monthNames = 'janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro'.split(' ');
@@ -24,6 +26,20 @@ const advisorApp = (() => {
 
   setup.hidden = Boolean(endpoint);
   form.hidden = !endpoint;
+
+  try {
+    const preferred = localStorage.getItem(modelPreference);
+    if ([...model.options].some((option) => option.value === preferred)) model.value = preferred;
+  } catch {
+    // A preferência continua disponível nesta aba.
+  }
+  model.addEventListener('change', () => {
+    try {
+      localStorage.setItem(modelPreference, model.value);
+    } catch {
+      // A preferência continua disponível nesta aba.
+    }
+  });
 
   function setStatus(text, isError = false) {
     status.textContent = text;
@@ -197,6 +213,7 @@ const advisorApp = (() => {
     input.readOnly = active;
     owner.disabled = active;
     period.disabled = active;
+    model.disabled = active || !endpoint;
     clear.disabled = active;
   }
 
@@ -248,7 +265,7 @@ const advisorApp = (() => {
     const timeout = setTimeout(() => controller.abort(), 50000);
     pending = controller;
     setBusy(true);
-    setStatus('Analisando suas despesas…');
+    setStatus('Analisando com ' + model.selectedOptions[0].label + '…');
     try {
       const result = await fetch(endpoint, {
         method: 'POST',
@@ -256,7 +273,7 @@ const advisorApp = (() => {
         redirect: 'error',
         signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, history: messages.slice(-4), data })
+        body: JSON.stringify({ question, history: messages.slice(-4), data, model: model.value })
       });
       const response = await result.json();
       if (!result.ok) throw new Error(response.error || 'O assessor está indisponível.');

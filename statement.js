@@ -12,6 +12,7 @@ const statementAssistant = (() => {
   const pastePanel = get('chatgpt-import');
   const pasteForm = get('chatgpt-import-form');
   const pasteInput = get('chatgpt-reply');
+  const pasteBank = get('chatgpt-bank');
   const pasteButton = get('chatgpt-import-button');
   const pasteResults = get('chatgpt-import-results');
   const pasteStatus = get('chatgpt-import-status');
@@ -183,17 +184,32 @@ const statementAssistant = (() => {
       for (const { row, matching } of duplicates) {
         const item = appendText(list, 'li', expensesApp.formatExpense(row));
         appendText(item, 'p', 'Parecido com o lançamento ' + expensesApp.formatExpense(matching));
-        const accept = appendText(item, 'button', 'Lançar mesmo assim', 'quiet-button');
+        const accept = appendText(item, 'button', 'Confirmar despesa distinta', 'quiet-button');
         accept.type = 'button';
-        accept.setAttribute('aria-label', 'Lançar mesmo assim: ' + expensesApp.formatExpense(row));
+        accept.setAttribute('aria-label', 'Confirmar despesa distinta: ' + expensesApp.formatExpense(row));
         const status = appendText(item, 'p', '');
         status.setAttribute('role', 'status');
         status.hidden = true;
         accept.addEventListener('click', async () => {
           accept.disabled = true;
           try {
-            const result = await expensesApp.importStatement([row], { owner, force: true, signal, documentType });
+            const result = await expensesApp.importStatement([row], { owner, confirmedMatch: matching.id, signal, documentType });
             if (signal.aborted) return;
+            if (result.excluded.length) {
+              pendingDuplicates--;
+              ignored.push(...result.excluded);
+              updateSummary();
+              accept.remove();
+              status.textContent = result.excluded[0].reason;
+              status.hidden = false;
+              return;
+            }
+            if (result.duplicates.length) {
+              const { matching } = result.duplicates[0];
+              status.textContent = 'Confira também este lançamento na base: ' + expensesApp.formatExpense(matching);
+              status.hidden = false;
+              return;
+            }
             if (result.added.length !== 1) throw new Error('Despesa inválida.');
             pendingDuplicates--;
             appendSaved(result.added[0]);
@@ -216,11 +232,13 @@ const statementAssistant = (() => {
     return [
       'Leia o extrato bancário ou a fatura de cartão que anexei. Confira todas as páginas. Em extratos, extraia despesas efetivamente debitadas em reais (BRL). Em faturas, extraia as compras, parcelas e tarifas individuais cobradas nesta fatura em BRL.',
       'Liste cada movimentação visível uma vez, em rows ou notes. Preserve linhas separadas com a mesma data, descrição e valor. Nos dois tipos de documento, registre em notes com kind ignored os pagamentos e totais de fatura, saldos, subtotais visíveis, entradas (inclusive resgates de investimentos), estornos, pendências e transferências identificadas entre minhas contas. Preserve pagamentos a comerciantes e contas de consumo que sejam despesas reais.',
+      'Ignore os pagamentos de fatura feitos por Pix, boleto ou débito automático, inclusive parciais e feitos por outro banco. Se a linha puder ser pagamento de fatura mas isso não estiver claro, coloque-a em notes com kind review.',
       'Use notes com kind review para cada linha cuja finalidade, data, moeda ou valor não puder confirmar, inclusive Pix enviado a pessoa sem indicação do motivo. Explique o que falta em reason. Em cada nota, use data AAAA-MM-DD e valor em centavos conforme o sinal visível, ou null quando o campo não puder ser confirmado. Omita o valor em centavos quando a moeda for incerta ou diferente de BRL.',
       'Preserve a descrição sem CPF, números de conta ou cartão e chaves Pix. Em rows, use a data completa (AAAA-MM-DD) e o valor positivo em centavos inteiros. Exemplo: R$ 12,50 vira 1250. Se faltar ano ou moeda para todo o arquivo, pergunte antes de montar a lista. Se houver mais de 60 despesas ou 100 notas, peça que eu divida o arquivo em partes.',
       'Para cada despesa confirmada em rows, use uma destas categorias: ' + JSON.stringify(expensesApp.categoryNames().slice(0, 80)) + '. Se tiver certeza de que é despesa, mas não conseguir identificar uma categoria, mantenha a linha em rows com categoria Outros.',
+      'Em cada linha de rows, use bank para o nome do banco da conta debitada (extrato) ou do emissor do cartão (fatura). Use o banco indicado no documento ou informado por mim. Não use o banco que recebeu o dinheiro nem a bandeira do cartão. Use null se o banco não puder ser identificado.',
       'Use reference somente para um identificador de transação visível na linha. Se estiver ausente, use null. Em documentType, escreva extrato, fatura, misto (se houver os dois) ou indefinido. Retorne um único bloco JSON no formato abaixo.',
-      '{"documentType":"misto","rows":[{"description":"Exemplo de compra","date":"2026-01-10","cents":1250,"category":"Alimentação","reference":null}],"notes":[{"kind":"review","description":"Pix enviado","date":"2026-01-10","cents":-15000,"reason":"O documento não informa a finalidade do Pix."}]}'
+      '{"documentType":"extrato","rows":[{"description":"Exemplo de compra","date":"2026-01-10","cents":1250,"category":"Alimentação","bank":"Banco de exemplo","reference":null}],"notes":[{"kind":"review","description":"Pix enviado","date":"2026-01-10","cents":-15000,"reason":"O documento não informa a finalidade do Pix."}]}'
     ].join('\n\n');
   }
 
@@ -303,12 +321,13 @@ const statementAssistant = (() => {
     const { signal } = pastedImport;
     pasteButton.disabled = true;
     pasteInput.readOnly = true;
+    pasteBank.readOnly = true;
     setPasteStatus('Conferindo os lançamentos…');
     pasteResults.hidden = true;
     pasteResults.replaceChildren();
     try {
       const { rows, audit, documentType } = parsed;
-      const imported = await expensesApp.importStatement(rows, { owner, signal, documentType });
+      const imported = await expensesApp.importStatement(rows, { owner, signal, documentType, bank: pasteBank.value });
       if (signal.aborted) return;
       pasteResults.hidden = false;
       showImport(pasteResults, imported, audit, signal, owner, documentType);
@@ -320,6 +339,7 @@ const statementAssistant = (() => {
       if (!signal.aborted) {
         pasteButton.disabled = false;
         pasteInput.readOnly = false;
+        pasteBank.readOnly = false;
       }
     }
   });
@@ -428,6 +448,7 @@ const statementAssistant = (() => {
       pasteForm.reset();
       pasteButton.disabled = false;
       pasteInput.readOnly = false;
+      pasteBank.readOnly = false;
       pasteResults.replaceChildren();
       pasteResults.hidden = true;
       instructionsInput.value = '';

@@ -1,11 +1,15 @@
 :root {
   color-scheme: light;
-  font-family: 'Segoe UI', system-ui, sans-serif;
-  color: #182720;
-  background: #fbfcfa;
-  --muted: #526258;
-  --green: #1a6049;
-  --focus: #2f8063;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  color: #152e29;
+  background: #f8faf6;
+  --muted: #50645d;
+  --green: #17634e;
+  --focus: #2d7d66;
+  --mint: #cbefb5;
+  --deep-green: #10332d;
+  --soft-green: #eaf3ed;
+  --input-line: #98aea4;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -36,7 +40,7 @@ button:focus-visible, input:focus-visible {
   min-height: 33rem;
   padding: 2.5rem;
   overflow: hidden;
-  background: #102f27;
+  background: radial-gradient(ellipse at 34% 45%, #23584a, transparent 67%), var(--deep-green);
   color: #f4faf5;
 }
 
@@ -48,7 +52,7 @@ button:focus-visible, input:focus-visible {
   align-items: center;
   gap: .75rem;
   font-size: 1.125rem;
-  font-weight: 650;
+  font-weight: 700;
   letter-spacing: -.025em;
 }
 
@@ -61,7 +65,7 @@ button:focus-visible, input:focus-visible {
   height: 2.25rem;
   padding-bottom: .625rem;
   border-radius: .625rem;
-  background: #c5ecaa;
+  background: var(--mint);
   color: #174331;
 }
 
@@ -73,13 +77,13 @@ button:focus-visible, input:focus-visible {
 }
 
 .brand-mark i:nth-child(2) { height: .625rem; }
-.brand-mark i:nth-child(3) { height: .875rem; }
+.brand-mark i:nth-child(3) { height: .875rem; background: var(--green); }
 
 .illustration {
   position: relative;
   display: grid;
   place-items: center;
-  width: min(30vw, 24rem);
+  width: min(33vw, 29rem);
   aspect-ratio: 1;
   margin-top: 2.75rem;
   animation: arrive 450ms ease-out both;
@@ -87,12 +91,24 @@ button:focus-visible, input:focus-visible {
 
 .orbit {
   position: absolute;
-  border: 1px solid #38564d;
+  border: 1px solid #c5ecaa30;
   border-radius: 50%;
 }
 
 .orbit-outer { inset: 0; }
 .orbit-inner { inset: 12%; }
+
+.orbit::after {
+  position: absolute;
+  content: '';
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: var(--mint);
+}
+
+.orbit-outer::after { top: 14%; right: 14%; }
+.orbit-inner::after { bottom: 14%; left: 14%; background: #e7c482; }
 
 .receipt {
   position: absolute;
@@ -102,8 +118,8 @@ button:focus-visible, input:focus-visible {
 }
 
 .receipt-back {
-  border: 1px solid #577768;
-  background: #244c3e;
+  border: 1px solid #70a391;
+  background: #2d6758;
   transform: translate(24%, -9%) rotate(13deg);
 }
 
@@ -112,7 +128,7 @@ button:focus-visible, input:focus-visible {
   flex-direction: column;
   justify-content: space-between;
   padding: 6%;
-  background: #c5ecaa;
+  background: #dbf1cc;
   box-shadow: 0 .75rem 1.75rem #081f18aa;
   transform: translate(-14%, 6%) rotate(-11deg);
 }
@@ -150,19 +166,21 @@ button:focus-visible, input:focus-visible {
 
 .receipt-chart i:nth-child(2) { height: 57%; }
 .receipt-chart i:nth-child(3) { height: 48%; }
-.receipt-chart i:nth-child(4) { height: 74%; }
-.receipt-chart i:nth-child(5) { height: 95%; background: #21513b; }
+.receipt-chart i:nth-child(4) { height: 74%; background: #9d793e; }
+.receipt-chart i:nth-child(5) { height: 95%; background: #206753; }
 
 .content-panel {
   display: grid;
   place-items: center;
   padding: 3rem clamp(1.5rem, 6vw, 6rem);
+  background: #f8faf6;
 }
 
 .content { width: min(100%, 24rem); }
 
 h1 {
   margin: 0;
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   font-size: clamp(2.5rem, 5vw, 3.75rem);
   font-weight: 650;
   line-height: 1.05;
@@ -187,8 +205,8 @@ input {
   width: 100%;
   min-height: 3.125rem;
   padding: .625rem .875rem;
-  border: 1px solid #95a49a;
-  border-radius: .5rem;
+  border: 1px solid var(--input-line);
+  border-radius: .65rem;
   background: #fff;
   color: inherit;
 }
@@ -208,7 +226,7 @@ input {
   font-weight: 600;
 }
 
-.password-toggle:hover { background: #e9f3ed; }
+.password-toggle:hover { background: var(--soft-green); }
 
 .error {
   margin: 0;
@@ -224,14 +242,14 @@ input {
   min-height: 3.25rem;
   padding: .75rem 1rem;
   border: 0;
-  border-radius: .5rem;
+  border-radius: .65rem;
   background: var(--green);
   color: #fff;
   font-weight: 650;
-  transition: background-color 160ms ease;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 
-.primary-button:hover { background: #124d3a; }
+.primary-button:hover { background: #104e3e; box-shadow: 0 3px 12px #143a2f24; }
 .primary-button:active { background: #103e30; }
 
 @keyframes arrive {

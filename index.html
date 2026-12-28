@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Despesas | Login</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="app.css">
-  <link rel="stylesheet" href="statement.css">
+  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="app.css?v=4">
+  <link rel="stylesheet" href="statement.css?v=4">
   <script src="statement-config.js" defer></script>
   <script src="expense-sync.js" defer></script>
-  <script src="expenses.js?v=2" defer></script>
-  <script src="statement.js" defer></script>
-  <script src="advisor.js" defer></script>
+  <script src="expenses.js?v=4" defer></script>
+  <script src="statement.js?v=3" defer></script>
+  <script src="advisor.js?v=4" defer></script>
   <script src="login.js?v=2" defer></script>
 </head>
 <body>
@@ -65,7 +65,7 @@
           <button type="button" data-view="dashboard" aria-controls="dashboard-view" aria-current="page">Dashboard</button>
           <button type="button" data-view="joao" aria-controls="expenses-view">João</button>
           <button type="button" data-view="camille" aria-controls="expenses-view">Camille</button>
-          <button type="button" data-view="records" aria-controls="records-view">Base de despesas</button>
+          <button type="button" data-view="records" aria-controls="records-view" aria-label="Base de despesas"><span class="nav-label-wide">Base de despesas</span><span class="nav-label-compact" aria-hidden="true">Base</span></button>
           <button type="button" data-view="advisor" aria-controls="advisor-view">Assessor</button>
         </nav>
         <button class="logout-button" id="logout" type="button">Sair</button>
@@ -94,11 +94,14 @@
       <p class="storage-error" id="storage-error" role="alert" hidden></p>
 
       <section id="dashboard-view" aria-labelledby="view-title">
-        <dl class="summary">
-          <div><dt>Total de despesas</dt><dd id="total-spending">R$ 0,00</dd></div>
-          <div><dt>Lançamentos</dt><dd id="expense-count">0</dd></div>
-          <div><dt>Maior categoria</dt><dd id="top-category">—</dd></div>
-        </dl>
+        <div class="spending-overview">
+          <dl class="summary">
+            <div><dt>Total de despesas</dt><dd id="total-spending">R$ 0,00</dd></div>
+            <div><dt>Lançamentos</dt><dd id="expense-count">0</dd></div>
+            <div><dt>Maior categoria</dt><dd id="top-category">—</dd></div>
+          </dl>
+          <div id="spending-breakdown" class="spending-breakdown" aria-hidden="true" hidden></div>
+        </div>
         <div class="dashboard-grid">
           <section class="report-panel" aria-labelledby="categories-title">
             <h2 id="categories-title">Gastos por categoria</h2>
@@ -131,6 +134,10 @@
               <label for="chatgpt-reply">Resposta do ChatGPT</label>
               <textarea id="chatgpt-reply" rows="4" maxlength="100000" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Cole aqui o bloco JSON que o ChatGPT devolveu." required></textarea>
             </div>
+            <div class="field">
+              <label for="chatgpt-bank">Banco ou emissor <span>(opcional, se faltar na resposta)</span></label>
+              <input id="chatgpt-bank" maxlength="60" placeholder="Ex.: Nubank">
+            </div>
             <div class="form-actions statement-actions">
               <button class="primary-button app-action" id="chatgpt-import-button" type="submit">Importar lançamentos</button>
               <span id="chatgpt-import-status" role="status"></span>
@@ -159,7 +166,7 @@
             </div>
             <div class="field">
               <label for="statement-message">Mensagem <span>(opcional com arquivo)</span></label>
-              <textarea id="statement-message" rows="2" maxlength="800" placeholder="Ex.: Esta fatura é de novembro de 2026."></textarea>
+              <textarea id="statement-message" rows="2" maxlength="800" placeholder="Ex.: Esta fatura do Itaú é de novembro de 2026."></textarea>
             </div>
             <div class="form-actions statement-actions">
               <button class="primary-button app-action" id="statement-send" type="submit">Enviar</button>
@@ -201,6 +208,10 @@
                 <label for="custom-category">Nome da nova categoria</label>
                 <input id="custom-category" name="custom-category" maxlength="40">
               </div>
+              <div class="field">
+                <label for="expense-bank">Banco ou emissor</label>
+                <input id="expense-bank" name="bank" maxlength="60" placeholder="Ex.: Itaú">
+              </div>
               <div class="form-actions">
                 <button class="primary-button app-action" id="save-expense" type="submit">Salvar despesa</button>
                 <button class="quiet-button" id="cancel-edit" type="button" hidden>Cancelar</button>
@@ -232,7 +243,7 @@
         <p class="records-note" id="sync-status" role="status" hidden></p>
         <div class="records-filters">
           <div class="field records-search">
-            <label for="records-search">Buscar por descrição ou categoria</label>
+            <label for="records-search">Buscar por descrição, categoria ou banco</label>
             <input id="records-search" type="search" autocomplete="off">
           </div>
           <div class="field">
@@ -257,6 +268,7 @@
               <th scope="col">Data</th>
               <th scope="col">Pessoa</th>
               <th scope="col">Categoria</th>
+              <th scope="col">Banco</th>
               <th scope="col">Ação</th>
             </tr></thead>
             <tbody id="records-body"></tbody>
@@ -268,10 +280,10 @@
         <div class="advisor-header">
           <div>
             <h2>Converse sobre seus gastos</h2>
-            <p class="statement-notice">O assessor usa o GPT-5.4 mini da OpenAI. O site envia um resumo dos lançamentos selecionados a cada pergunta.</p>
+            <p class="statement-notice">O site envia à OpenAI um resumo dos lançamentos selecionados a cada pergunta.</p>
           </div>
           <div class="advisor-filters">
-            <div class="field advisor-period">
+            <div class="field">
               <label for="advisor-owner">Pessoa</label>
               <select id="advisor-owner">
                 <option value="all">João e Camille</option>
@@ -279,9 +291,17 @@
                 <option value="camille">Camille</option>
               </select>
             </div>
-            <div class="field advisor-period">
+            <div class="field">
               <label for="advisor-period">Período da análise</label>
               <select id="advisor-period"></select>
+            </div>
+            <div class="field">
+              <label for="advisor-model">Modelo da OpenAI</label>
+              <select id="advisor-model">
+                <option value="gpt-5.4-mini">GPT-5.4 mini</option>
+                <option value="gpt-5.4">GPT-5.4</option>
+                <option value="gpt-6.2-sol">GPT-6.2 Sol</option>
+              </select>
             </div>
           </div>
         </div>
